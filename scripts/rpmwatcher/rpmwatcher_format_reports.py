@@ -15,11 +15,8 @@ Those are common concepts in the RPM world.
 
 from __future__ import print_function
 import argparse
-import subprocess
 import os
 import json
-import glob
-import tempfile
 import codecs
 import StringIO
 import markdown
@@ -415,7 +412,9 @@ for (var i=0, len=cells.length; i<len; i++){
                         script += js_color_cell_values([v for v in role_priority if v.startswith('extra')], 'blue')
                         script += js_color_cell_values([v for v in role_priority if v.startswith('other')] + ['None'], 'tomato')
                         script += js_color_cell_values(['updates'], 'blue')
+                        script += js_color_cell_values(['candidates'], 'orangered')
                         script += js_color_cell_values(['testing'], 'orangered')
+                        script += js_color_cell_values(['ci'], 'orangered')
                         script += js_color_cell_values(['xcp-ng'], '#263740')
                         script += js_color_cell_values(['centos'], 'sienna')
                         script += js_color_cell_values(['epel'], 'orchid')

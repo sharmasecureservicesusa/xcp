@@ -47,8 +47,12 @@ def get_all_runtime_deps(name, install_root, include_self=False):
         deps = deps[1:]
     return installable, deps
 
-def get_latest_rpm_nvra(name, install_root):
-    output = subprocess.check_output(['yumdownloader', '--quiet', '--urls', '--installroot=%s' % install_root, name])
+def get_latest_rpm_nvra(name, install_root, allow_missing=False):
+    try:
+        output = subprocess.check_output(['yumdownloader', '--quiet', '--urls', '--installroot=%s' % install_root, name])
+    except Exception:
+        if allow_missing:
+            return None
     rpm_nvra = output.splitlines()[0].split('/')[-1][:-4]
     return rpm_nvra
 
@@ -104,6 +108,7 @@ def main():
 
     base_dir = os.path.abspath(check_dir(args.basedir))
     xcp_version = args.version
+    xcp_major = xcp_version.split('.')[0]
     xcp_srpm_repo = check_dir(os.path.join(base_dir, 'xcp-ng', xcp_version))
     xcp_rpm_repo = check_dir(os.path.join(base_dir, 'xcp-ng_rpms', xcp_version))
     work_dir = check_dir(os.path.join(base_dir, 'workdir', xcp_version))
@@ -117,21 +122,39 @@ def main():
     # Prepare CentOS container
     for f in glob.glob('/etc/yum.repos.d/*.repo'):
         os.unlink(f)
-    subprocess.check_call(['curl',
-                           'https://raw.githubusercontent.com/xcp-ng/xcp-ng-release/v%s.0/xcp-ng.repo' % xcp_version,
-                           '-o', '/etc/yum.repos.d/xcp-ng.repo'])
-    # We enable all repos, including testing
-    subprocess.check_call(['curl', 'https://xcp-ng.org/RPM-GPG-KEY-xcpng', '-o', '/etc/pki/rpm-gpg/RPM-GPG-KEY-xcpng'])
-#    subprocess.check_call(['rpm', '--import', '/etc/pki/rpm-gpg/RPM-GPG-KEY-xcpng'])
+
+    repofilepath = '/etc/yum.repos.d/xcp-ng-rpmwatcher.repo'
+
+    with open(repofilepath, 'w') as f:
+        for repo in ['base', 'updates', 'candidates', 'testing', 'ci']:
+            f.write("""
+[xcp-ng-{repo}]
+name = XCP-ng {repo} Repository
+baseurl = http://mirrors.xcp-ng.org/{xcp_major}/{xcp_version}/{repo}/x86_64/ http://updates.xcp-ng.org/{xcp_major}/{xcp_version}/{repo}/x86_64/
+enabled = 1
+gpgcheck = 1
+repo_gpgcheck = 1
+gpgkey = file:///etc/pki/rpm-gpg/RPM-GPG-KEY-xcpng
+""".format(repo=repo, xcp_major=xcp_major, xcp_version=xcp_version))
+
+    subprocess.check_call(
+        [
+            'curl',
+            '-sSf',
+            'https://xcp-ng.org/RPM-GPG-KEY-xcpng',
+            '-o', '/etc/pki/rpm-gpg/RPM-GPG-KEY-xcpng'
+        ]
+    )
 
     # Prepare temporary directory that will serve as installroot
     install_root = tempfile.mkdtemp()
 
-    # Install GPG keys again just once and then keep using this directory without altering it
-    # This will save us much time afterwards.
-    subprocess.check_call(['yumdownloader', '-y', '--urls', 'xcp-ng-deps', '--installroot=%s' % install_root])
+    # Install GPG keys inside the install_root
+    print("\n*** Installing GPG keys in install_root ***")
+    subprocess.check_call(['yumdownloader', '-q', '-y', '--urls', 'xcp-ng-deps', '--installroot=%s' % install_root])
 
     # Get the list of RPMs that are installed by default (deps of xcp-ng-deps)
+    print("\n*** Get list of RPMs installed by default on XCP-ng (deps of xcp-ng-deps) ***")
     installable, rpms_installed_by_default = get_all_runtime_deps('xcp-ng-deps', install_root, include_self=True)
     if not installable:
         raise Exception("What? xcp-ng-deps is not installable?")
@@ -141,19 +164,24 @@ def main():
     # Note: this simple command pulls more than 100 base packages :o
     # This could be either a very good thing or a bad one...
     a_few_base_packages = ['kernel']
-    subprocess.check_call(['yum', 'install', '-y', ' '.join(a_few_base_packages), '--installroot=%s' % install_root])
+    print("\n*** Install base packages in install root (kernel and its deps) ***")
+    subprocess.check_call(['yum', 'install', '-q', '-y', ' '.join(a_few_base_packages), '--installroot=%s' % install_root])
 
-    # Enable all repos, including testing
-    # Needs to be done now since xcp-ng-release was one of the installed packages
-    subprocess.check_call(['sed', '-i', 's/enabled=0/enabled=1/', os.path.join(install_root, 'etc/yum.repos.d/xcp-ng.repo')])
+    # Remove any yum repo file that may have been installed inside the install root.
+    # We don't want them to interfere / take precedence over our /etc/yum.repos.d/xcp-ng-rpmwatcher.repo,
+    # which is outside the install root.
+    print("\n*** Remove extraneous repo files ***")
+    subprocess.check_call(['rm', '-rf', install_root + '/etc/yum.repos.d'])
 
     # Install GPG keys again, becomes needed again after installing the 100+ packages above
     # We do it now, after actually installing packages in installroot.
+    print("\n*** Install GPG keys again in install_root ***")
     subprocess.check_call(['yumdownloader', '-y', '--urls', 'xcp-ng-deps', '--installroot=%s' % install_root])
 
 
     # For every SRPM built by ourselves, get its build dependencies
     # We use our local RPMs directory as target directory to avoid downloads
+    print("\n*** Get build deps for every SRPM built by XCP-ng ***")
     for srpm_nvr, build_info in xcp_builds.iteritems():
         if build_info['built-by'] == 'xcp-ng':
             build_info['build-deps'] = get_build_deps(os.path.join(xcp_srpm_repo, srpm_nvr + ".src.rpm"),
@@ -165,6 +193,7 @@ def main():
     xcp_rpms = {}
 
     # For each RPM from our repos, get its runtime dependencies, and add info from xcp_ng_rpms_srpms
+    print("\n*** Get runtime deps for all RPMs ***")
     for srpm_nvr, build_info in xcp_builds.iteritems():
         for rpm_nvra in build_info['rpms']:
             installable, deps = get_all_runtime_deps(rpm_nvra, install_root)
@@ -183,9 +212,17 @@ def main():
         f.write(json.dumps(rpms_installed_by_default, sort_keys=True, indent=4))
 
     # Get the list of extra installable RPMs, as RPM NVRA.
+    print("\n*** Get list of extra_installable packages ***")
     with open(os.path.join(work_dir, 'extra_installable.txt')) as f:
         extra_installable = f.read().splitlines()
-    rpms_extra_installable = [get_latest_rpm_nvra(name, install_root) for name in extra_installable]
+    rpms_extra_installable = []
+    for name in extra_installable:
+        nvra = get_latest_rpm_nvra(name, install_root, allow_missing=True)
+        # the package may be missing if it's still in xcp-ng-incoming and already listed
+        # there's an xcp-ng-tests test which will verify all extra packages are actually installable
+        # so let's not fail here.
+        if nvra:
+            rpms_extra_installable.append(nvra)
     with open(os.path.join(work_dir, 'extra_installable_nvra.json'), 'w') as f:
         f.write(json.dumps(rpms_extra_installable, sort_keys=True, indent=4))
 

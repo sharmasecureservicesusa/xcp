@@ -1,5 +1,4 @@
-#!/bin/env python
-from __future__ import print_function
+#!/usr/bin/env python3
 from collections import OrderedDict
 import argparse
 import os
@@ -13,6 +12,7 @@ def list_rpms(directory):
         info = subprocess.check_output(['rpm', '-qp', filepath, '--qf',
                                         "%{name},,%{license},,%{vendor},,%{buildhost},,"
                                         "%{buildtime},,%{evr},,%{sourcerpm},,%{summary}"])
+        info = info.decode('utf-8')
         info = info.split(',,')
         rpms[info[0]] = {
             'filepath': filepath,
@@ -42,31 +42,34 @@ def main():
     rpms1 = list_rpms(dir1)
     rpms2 = list_rpms(dir2)
 
-    for name, info in rpms1.iteritems():
+    for name, info in rpms1.items():
         if name not in rpms2:
             info['removed'] = True
             rpms2[name] = info
 
-    rpms2 = OrderedDict(sorted(rpms2.iteritems(), key=lambda t: t[0]))
+    rpms2 = OrderedDict(sorted(rpms2.items(), key=lambda t: t[0]))
 
-    vendors = set([info['vendor'] for info in rpms1.itervalues()])
-    vendors |= set([info['vendor'] for info in rpms2.itervalues()])
+    vendors = set([info['vendor'] for info in rpms1.values()])
+    vendors |= set([info['vendor'] for info in rpms2.values()])
 
     for vendor in sorted(list(vendors)):
         print("\n\n-------------------- Vendor: %s ------------------------\n" % vendor)
-        for name, info in rpms2.iteritems():
+        for name, info in rpms2.items():
             if info['vendor'] != vendor:
                 continue
             if name not in rpms1:
                 print("*** %s added" % info['filename'])
                 print("Summary: %s" % info['summary'])
+                print("SRPM: %s" % info['sourcerpm'])
                 print("License: %s" % info['license'])
-                print(subprocess.check_output(['rpm', '-qlp', info['filepath']]))
+                print(subprocess.check_output(['rpm', '-qlp', info['filepath']]).decode('utf-8'))
             elif info.get('removed', False):
                 print("*** %s removed" % info['filename'])
-                print("Summary: %s" % info['summary'])
-                print("License: %s" % info['license'])
-                print(subprocess.check_output(['rpm', '-qlp', info['filepath']]))
+                if info['vendor'] not in ['CentOS', 'Fedora Project']:
+                    print("Summary: %s" % info['summary'])
+                    print("SRPM: %s" % info['sourcerpm'])
+                    print("License: %s" % info['license'])
+                    print(subprocess.check_output(['rpm', '-qlp', info['filepath']]).decode('utf-8'))
             else:
                 previous = rpms1[name]['filename']
                 if info['evr'] == rpms1[name]['evr']:
@@ -86,10 +89,11 @@ def main():
                     print("Summary: %s" % info['summary'])
                     if info['license'] != rpms1[name]['license']:
                         print("License (previous): %s" % rpms1[name]['license'])
+                    print("SRPM: %s" % info['sourcerpm'])
                     print("License: %s" % info['license'])
 
                 print(subprocess.check_output("rpmdiff -iT %s %s 2>&1 || echo" % (rpms1[name]['filepath'], info['filepath']),
-                                              shell=True),
+                                              shell=True).decode('utf-8'),
                       end='')
 
 if __name__ == "__main__":

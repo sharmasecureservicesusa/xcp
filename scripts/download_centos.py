@@ -1,5 +1,4 @@
-#!/bin/env python2
-from __future__ import print_function
+#!/usr/bin/env python3
 import argparse
 import os
 import sys
@@ -74,7 +73,7 @@ def main():
         local_epel=os.path.abspath(args.local_epel)
 
     srpms_to_rpms = {}
-    with open(args.centos_rpms_and_srpms, 'rb') as csvfile:
+    with open(args.centos_rpms_and_srpms, 'r') as csvfile:
         for row in csv.reader(csvfile, delimiter=','):
             if row[1] not in srpms_to_rpms:
                 srpms_to_rpms[row[1]] = []
@@ -84,7 +83,7 @@ def main():
     for filepath in sorted(glob.glob(os.path.join(srpmdir, '*.src.rpm'))):
         filename = os.path.basename(filepath)
 
-        vendor = subprocess.check_output(['rpm', '-qp', filepath, '--qf', '%{vendor}'], stderr=DEVNULL)
+        vendor = subprocess.check_output(['rpm', '-qp', filepath, '--qf', '%{vendor}'], stderr=DEVNULL).decode('utf-8')
         if vendor not in ("CentOS", "Fedora Project"):
             print("Skipping %s due to unknown vendor %s" % (filename, vendor))
             continue
